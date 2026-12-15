@@ -27,7 +27,25 @@ var silentPaths = map[string]struct{}{
 	"/api/v1/readyz":  {},
 }
 
-func AccessLog() fiber.Handler {
+// AccessLogOption customizes AccessLog without changing its default output.
+type AccessLogOption func(*accessLogConfig)
+
+type accessLogConfig struct {
+	fields func(c fiber.Ctx) map[string]string
+}
+
+// WithAccessLogFields adds service-specific string fields to every entry.
+// Empty values are omitted. The function runs after the handler chain, so it
+// can read what downstream middleware stored.
+func WithAccessLogFields(fields func(c fiber.Ctx) map[string]string) AccessLogOption {
+	return func(cfg *accessLogConfig) { cfg.fields = fields }
+}
+
+func AccessLog(opts ...AccessLogOption) fiber.Handler {
+	var cfg accessLogConfig
+	for _, opt := range opts {
+		opt(&cfg)
+	}
 	return func(c fiber.Ctx) error {
 		if _, skip := silentPaths[c.Path()]; skip {
 			return c.Next()
@@ -67,6 +85,18 @@ func AccessLog() fiber.Handler {
 
 		if id, ok := c.Locals(identityKey{}).(*Identity); ok && id != nil {
 			logEvent = logEvent.Str("account_uid", id.AccountUID).Str("user_uid", id.UserUID)
+		}
+		// The route template keeps cardinality bounded when grouping logs,
+		// unlike the raw path that carries ids.
+		if route := c.Route(); route != nil && route.Path != "" {
+			logEvent = logEvent.Str("route", route.Path)
+		}
+		if cfg.fields != nil {
+			for key, value := range cfg.fields(c) {
+				if value != "" {
+					logEvent = logEvent.Str(key, value)
+				}
+			}
 		}
 		if err != nil {
 			logEvent = logEvent.Err(err)
