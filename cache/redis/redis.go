@@ -2,14 +2,27 @@ package redis
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"strings"
 	"time"
 
-	goredis "github.com/redis/go-redis/v9"
+	"github.com/valkey-io/valkey-go"
 )
 
-const defaultPingTimeout = 3 * time.Second
+const (
+	defaultPingTimeout = 3 * time.Second
+	commandTimeout     = 3 * time.Second
+	maxReadRetries     = 3
+	minRetryBackoff    = 8 * time.Millisecond
+)
+
+// KeepTTL makes Set overwrite a value without touching its expiration.
+const KeepTTL time.Duration = -1
+
+// NoExpiry is what TTL reports for a key that never expires.
+const NoExpiry time.Duration = -1
+
+const compareAndDeleteScript = `if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0`
 
 type Config struct {
 	URL         string
@@ -17,7 +30,9 @@ type Config struct {
 }
 
 type Client struct {
-	underlying *goredis.Client
+	underlying valkey.Client
+	lifetime   context.Context
+	shutdown   context.CancelFunc
 }
 
 func New(cfg Config) (*Client, error) {
@@ -27,36 +42,75 @@ func New(cfg Config) (*Client, error) {
 	if cfg.PingTimeout == 0 {
 		cfg.PingTimeout = defaultPingTimeout
 	}
-	opts, err := goredis.ParseURL(cfg.URL)
+	opts, err := clientOptions(cfg.URL)
 	if err != nil {
 		return nil, fmt.Errorf("parse redis url: %w", err)
 	}
-	underlying := goredis.NewClient(opts)
+	underlying, err := valkey.NewClient(opts)
+	if err != nil {
+		return nil, fmt.Errorf("ping redis: %w", err)
+	}
+	lifetime, shutdown := context.WithCancel(context.Background())
+	client := &Client{underlying: underlying, lifetime: lifetime, shutdown: shutdown}
 
 	pingCtx, cancel := context.WithTimeout(context.Background(), cfg.PingTimeout)
 	defer cancel()
-	if err := underlying.Ping(pingCtx).Err(); err != nil {
+	if err := client.Ping(pingCtx); err != nil {
+		_ = client.Close()
 		return nil, fmt.Errorf("ping redis: %w", err)
 	}
-	return &Client{underlying: underlying}, nil
+	return client, nil
 }
 
-func (c *Client) Raw() *goredis.Client { return c.underlying }
+// AlwaysPipelining keeps a reader on every connection, so one caller's deadline
+// cannot tear down a shared socket and a dropped idle one is noticed at once.
+func clientOptions(url string) (valkey.ClientOption, error) {
+	opts, err := valkey.ParseURL(url)
+	if err != nil {
+		return valkey.ClientOption{}, err
+	}
+	opts.DisableCache = true
+	opts.DisableRetry = false
+	opts.ForceSingleClient = true
+	opts.AlwaysPipelining = true
+	opts.RetryDelay = retryDelay
+	if opts.ConnWriteTimeout == 0 {
+		opts.ConnWriteTimeout = commandTimeout
+	}
+	return opts, nil
+}
+
+// The library retries reads without limit when the context has no deadline.
+func retryDelay(attempts int, _ valkey.Completed, _ error) time.Duration {
+	if attempts > maxReadRetries {
+		return -1
+	}
+	return minRetryBackoff << (attempts - 1)
+}
+
+// Writes are never retried: a repeated SetNX, Incr, Publish or Eval could run twice.
+func (c *Client) do(ctx context.Context, cmd valkey.Completed) valkey.ValkeyResult {
+	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
+	defer cancel()
+	return c.underlying.Do(ctx, cmd)
+}
 
 func (c *Client) Close() error {
 	if c == nil || c.underlying == nil {
 		return nil
 	}
-	return c.underlying.Close()
+	c.shutdown()
+	c.underlying.Close()
+	return nil
 }
 
 func (c *Client) Ping(ctx context.Context) error {
-	return c.underlying.Ping(ctx).Err()
+	return c.do(ctx, c.underlying.B().Ping().Build()).Error()
 }
 
 func (c *Client) Get(ctx context.Context, key string) (value string, found bool, err error) {
-	stored, err := c.underlying.Get(ctx, key).Result()
-	if errors.Is(err, goredis.Nil) {
+	stored, err := c.do(ctx, c.underlying.B().Get().Key(key).Build()).ToString()
+	if valkey.IsValkeyNil(err) {
 		return "", false, nil
 	}
 	if err != nil {
@@ -66,18 +120,73 @@ func (c *Client) Get(ctx context.Context, key string) (value string, found bool,
 }
 
 func (c *Client) Set(ctx context.Context, key, value string, ttl time.Duration) error {
-	return c.underlying.Set(ctx, key, value, ttl).Err()
+	set := c.underlying.B().Set().Key(key).Value(value)
+	var cmd valkey.Completed
+	switch {
+	case ttl == KeepTTL:
+		cmd = set.Keepttl().Build()
+	case ttl <= 0:
+		cmd = set.Build()
+	case ttl%time.Second == 0:
+		cmd = set.ExSeconds(int64(ttl / time.Second)).Build()
+	default:
+		cmd = set.PxMilliseconds(milliseconds(ttl)).Build()
+	}
+	return c.do(ctx, cmd).Error()
+}
+
+// SetNX stores value only when key is absent and reports whether it did. An
+// error leaves the outcome unknown: the write may have reached the server.
+func (c *Client) SetNX(ctx context.Context, key, value string, ttl time.Duration) (bool, error) {
+	set := c.underlying.B().Set().Key(key).Value(value).Nx()
+	var cmd valkey.Completed
+	switch {
+	case ttl <= 0:
+		cmd = set.Build()
+	case ttl%time.Second == 0:
+		cmd = set.ExSeconds(int64(ttl / time.Second)).Build()
+	default:
+		cmd = set.PxMilliseconds(milliseconds(ttl)).Build()
+	}
+	err := c.do(ctx, cmd).Error()
+	if valkey.IsValkeyNil(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// CompareAndDelete removes key only while it still holds value, which releases
+// a lock without stealing the one another owner took after it expired.
+func (c *Client) CompareAndDelete(ctx context.Context, key, value string) (bool, error) {
+	deleted, err := c.Eval(ctx, compareAndDeleteScript, []string{key}, value)
+	if err != nil {
+		return false, err
+	}
+	return deleted == 1, nil
+}
+
+// Eval runs a Lua script that returns an integer.
+func (c *Client) Eval(ctx context.Context, script string, keys []string, args ...string) (int64, error) {
+	cmd := c.underlying.B().Eval().Script(script).Numkeys(int64(len(keys))).Key(keys...).Arg(args...).Build()
+	return c.do(ctx, cmd).AsInt64()
+}
+
+func (c *Client) Incr(ctx context.Context, key string) (int64, error) {
+	return c.do(ctx, c.underlying.B().Incr().Key(key).Build()).AsInt64()
 }
 
 func (c *Client) Delete(ctx context.Context, keys ...string) error {
 	if len(keys) == 0 {
 		return nil
 	}
-	return c.underlying.Del(ctx, keys...).Err()
+	return c.do(ctx, c.underlying.B().Del().Key(keys...).Build()).Error()
 }
 
 func (c *Client) Exists(ctx context.Context, key string) (bool, error) {
-	count, err := c.underlying.Exists(ctx, key).Result()
+	count, err := c.do(ctx, c.underlying.B().Exists().Key(key).Build()).AsInt64()
 	if err != nil {
 		return false, err
 	}
@@ -85,35 +194,110 @@ func (c *Client) Exists(ctx context.Context, key string) (bool, error) {
 }
 
 func (c *Client) Expire(ctx context.Context, key string, ttl time.Duration) error {
-	return c.underlying.Expire(ctx, key, ttl).Err()
+	expire := c.underlying.B()
+	var cmd valkey.Completed
+	if ttl%time.Second == 0 {
+		cmd = expire.Expire().Key(key).Seconds(int64(ttl / time.Second)).Build()
+	} else {
+		cmd = expire.Pexpire().Key(key).Milliseconds(milliseconds(ttl)).Build()
+	}
+	return c.do(ctx, cmd).Error()
+}
+
+// TTL reports the remaining life of key: found is false when the key does not
+// exist and ttl is NoExpiry when it never expires.
+func (c *Client) TTL(ctx context.Context, key string) (ttl time.Duration, found bool, err error) {
+	millis, err := c.do(ctx, c.underlying.B().Pttl().Key(key).Build()).AsInt64()
+	switch {
+	case err != nil:
+		return 0, false, err
+	case millis == -2:
+		return 0, false, nil
+	case millis < 0:
+		return NoExpiry, true, nil
+	}
+	return time.Duration(millis) * time.Millisecond, true, nil
+}
+
+// Scan returns every key matching pattern, without repetitions. count is the
+// per round trip hint and is ignored when not positive.
+func (c *Client) Scan(ctx context.Context, pattern string, count int64) ([]string, error) {
+	var (
+		keys   []string
+		cursor uint64
+		seen   = make(map[string]struct{})
+	)
+	for {
+		scan := c.underlying.B().Scan().Cursor(cursor).Match(pattern)
+		var cmd valkey.Completed
+		if count > 0 {
+			cmd = scan.Count(count).Build()
+		} else {
+			cmd = scan.Build()
+		}
+		page, err := c.do(ctx, cmd).AsScanEntry()
+		if err != nil {
+			return nil, err
+		}
+		for _, key := range page.Elements {
+			if _, ok := seen[key]; ok {
+				continue
+			}
+			seen[key] = struct{}{}
+			keys = append(keys, key)
+		}
+		if cursor = page.Cursor; cursor == 0 {
+			return keys, nil
+		}
+	}
+}
+
+func (c *Client) HIncrBy(ctx context.Context, key, field string, delta int64) (int64, error) {
+	cmd := c.underlying.B().Hincrby().Key(key).Field(field).Increment(delta).Build()
+	return c.do(ctx, cmd).AsInt64()
+}
+
+func (c *Client) HGetAll(ctx context.Context, key string) (map[string]string, error) {
+	return c.do(ctx, c.underlying.B().Hgetall().Key(key).Build()).AsStrMap()
+}
+
+// Rename moves key to newKey and reports false when key does not exist.
+func (c *Client) Rename(ctx context.Context, key, newKey string) (bool, error) {
+	err := c.do(ctx, c.underlying.B().Rename().Key(key).Newkey(newKey).Build()).Error()
+	if reply, ok := valkey.IsValkeyErr(err); ok && strings.Contains(strings.ToLower(reply.Error()), "no such key") {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (c *Client) SAdd(ctx context.Context, key string, members ...string) error {
 	if len(members) == 0 {
 		return nil
 	}
-	return c.underlying.SAdd(ctx, key, stringsAsAny(members)...).Err()
+	return c.do(ctx, c.underlying.B().Sadd().Key(key).Member(members...).Build()).Error()
 }
 
 func (c *Client) SRem(ctx context.Context, key string, members ...string) error {
 	if len(members) == 0 {
 		return nil
 	}
-	return c.underlying.SRem(ctx, key, stringsAsAny(members)...).Err()
+	return c.do(ctx, c.underlying.B().Srem().Key(key).Member(members...).Build()).Error()
 }
 
 func (c *Client) SMembers(ctx context.Context, key string) ([]string, error) {
-	return c.underlying.SMembers(ctx, key).Result()
+	return c.do(ctx, c.underlying.B().Smembers().Key(key).Build()).AsStrSlice()
 }
 
 func (c *Client) SIsMember(ctx context.Context, key, member string) (bool, error) {
-	return c.underlying.SIsMember(ctx, key, member).Result()
+	return c.do(ctx, c.underlying.B().Sismember().Key(key).Member(member).Build()).AsBool()
 }
 
-func stringsAsAny(members []string) []any {
-	out := make([]any, len(members))
-	for i := range members {
-		out[i] = members[i]
+func milliseconds(ttl time.Duration) int64 {
+	if ttl > 0 && ttl < time.Millisecond {
+		return 1
 	}
-	return out
+	return ttl.Milliseconds()
 }

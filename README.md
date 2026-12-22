@@ -28,7 +28,7 @@ response envelope, structured logging and a handful of utilities.
 | `response` | Standard `Body` envelope, generic `Page[T]`, sentinel errors and `FromErr` mapper. |
 | `logger` | zerolog pre-configured with `Init(Config)` and level helpers. |
 | `db/postgres` | GORM wrapper with tuneable pool, UTC `NowFunc` and prepared statement cache. |
-| `cache/redis` | `go-redis/v9` wrapper covering strings, sets, TTL and ping. |
+| `cache/redis` | `valkey-go` wrapper covering strings, sets, hashes, locks, Lua, scan and pub/sub. |
 | `queue/nats` | `nats.go` wrapper with `PublishJSON` (sonic) and queue subscriptions. |
 | `storage/s3` | `aws-sdk-go-v2/s3` wrapper for Put / Delete / Presign. Supports MinIO via endpoint override. |
 | `httpclient/resty` | `go-resty/v2` with sonic, retries, fluent `Call` builder and JSON/form shortcuts. |

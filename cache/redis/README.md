@@ -1,6 +1,6 @@
 # cache/redis
 
-Cliente Redis con API simplificada sobre go-redis.
+Cliente Redis y Dragonfly con API simplificada sobre valkey-go. La API no expone tipos de la librería.
 
 ## Conexión
 
@@ -41,10 +41,47 @@ members, err := client.SMembers(ctx, "org:123:members")
 ok, err := client.SIsMember(ctx, "org:123:members", "user:b")
 ```
 
-## Acceso al cliente subyacente
-
-Para operaciones no expuestas en la API:
+## Locks
 
 ```go
-rdb := client.Raw() // *goredis.Client
+ok, err := client.SetNX(ctx, "lock:invoice:1", token, 30*time.Second)
+if err != nil { /* resultado desconocido: el lock pudo quedar tomado */ }
+
+released, err := client.CompareAndDelete(ctx, "lock:invoice:1", token)
 ```
+
+## Otras operaciones
+
+```go
+n, err := client.Eval(ctx, script, []string{key}, arg) // solo scripts que devuelven entero
+n, err := client.Incr(ctx, "counter")
+ttl, found, err := client.TTL(ctx, key) // ttl == redis.NoExpiry: sin expiración
+keys, err := client.Scan(ctx, "prefix:*", 100)
+n, err := client.HIncrBy(ctx, key, field, 1)
+fields, err := client.HGetAll(ctx, key)
+found, err := client.Rename(ctx, key, newKey)
+```
+
+## Pub/Sub
+
+```go
+err := client.Publish(ctx, "events", payload)
+
+// Bloquea hasta que ctx termine o el cliente se cierre; se resuscribe solo.
+err = client.Subscribe(ctx, "events", redis.Listener{
+    OnMessage:   func(payload string) {},
+    OnSubscribe: func() {},
+    OnError:     func(err error) {},
+})
+err = client.PSubscribe(ctx, "events:*", redis.Listener{OnMessage: handle})
+```
+
+## Timeouts y reintentos
+
+- Cada comando tiene un máximo de 3s, o menos si `ctx` vence antes.
+- Las escrituras no se reintentan. Las lecturas, hasta 3 veces.
+- Cancelar `ctx` devuelve el control de inmediato; el comando ya enviado puede ejecutarse.
+
+## Tests
+
+Requieren un Dragonfly real; sin las variables se omiten. Ver `redis_test.go`.
