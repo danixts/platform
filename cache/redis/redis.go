@@ -102,7 +102,6 @@ func clientOptions(url string) (valkey.ClientOption, error) {
 		return valkey.ClientOption{}, err
 	}
 	opts.DisableCache = true
-	opts.DisableRetry = false
 	opts.ForceSingleClient = true
 	opts.AlwaysPipelining = true
 	opts.PipelineMultiplex = pipelineMultiplex
