@@ -78,6 +78,11 @@ err = client.Subscribe(ctx, "events", redis.Listener{
 err = client.PSubscribe(ctx, "events:*", redis.Listener{OnMessage: handle})
 ```
 
+- `OnSubscribe` y `OnMessage` corren de a uno y en orden. Un handler lento no corta la conexión: hasta 4096 eventos quedan en espera.
+- Con la cola llena los mensajes nuevos se descartan y `OnError` recibe `redis.ErrSlowListener`, una vez hasta que la cola se vacíe. Ese aviso puede llegar mientras `OnMessage` sigue ejecutándose.
+- Al perderse la conexión se entrega lo encolado antes de resuscribirse. Al cancelar `ctx` o cerrar el cliente se descarta.
+- Ningún callback corre después de que `Subscribe` vuelve; si hay un `OnMessage` en curso, `Subscribe` espera a que termine.
+
 ## Timeouts y reintentos
 
 - Cada comando tiene un máximo de 3s, o menos si `ctx` vence antes.
