@@ -58,13 +58,21 @@ if err != nil { /* resultado desconocido: el lock pudo quedar tomado */ }
 released, err := client.CompareAndDelete(ctx, "lock:invoice:1", token)
 ```
 
+- **Cualquier error de `SetNX`, incluido `ErrClosed`, deja el lock en estado desconocido**: pudo quedar tomado, o tomarse después de que la llamada volvió, hasta que venza su TTL. No sigas como si no existiera ni como si fuera tuyo.
+- Usa un token único por intento. `CompareAndDelete` solo borra si la clave todavía guarda ese token, así que no libera el lock de otro dueño.
+
+## Vencimientos
+
+- `Set` con `ttl` 0 guarda sin vencimiento; con `redis.KeepTTL` cambia el valor y conserva el vencimiento que tenía.
+- `TTL` devuelve `found == false` si la clave no existe y `redis.NoExpiry` si no vence.
+
 ## Otras operaciones
 
 ```go
 n, err := client.Eval(ctx, script, []string{key}, arg) // solo scripts que devuelven entero
 n, err := client.Incr(ctx, "counter")
 ttl, found, err := client.TTL(ctx, key) // ttl == redis.NoExpiry: sin expiración
-keys, err := client.Scan(ctx, "prefix:*", 100)
+keys, err := client.Scan(ctx, "prefix:*", 100) // todas, sin repetir; 100 es el tamaño sugerido por viaje
 n, err := client.HIncrBy(ctx, key, field, 1)
 fields, err := client.HGetAll(ctx, key)
 found, err := client.Rename(ctx, key, newKey)
@@ -96,10 +104,24 @@ err = client.PSubscribe(ctx, "events:*", redis.Listener{OnMessage: handle})
 - Un comando que con certeza no se ejecutó (no hubo conexión, o el servidor respondió `LOADING`; esto último no aplica a `Eval`) se repite durante los primeros 2s de la caída, sea lectura o escritura. Si la caída dura más, las llamadas fallan de inmediato hasta que el servidor vuelva.
 - Si la conexión se corta con el comando en vuelo, una escritura devuelve error y no se repite: no la trates como "no se ejecutó".
 - El saludo inicial de cada conexión tiene 1s fijo, que `dial_timeout` no cambia: un servidor que tarda más en responderlo se trata como caído.
-- Después de `Close`, toda llamada devuelve `redis.ErrClosed`.
+- Después de `Close`, toda llamada y toda suscripción devuelve `redis.ErrClosed`.
 - Cada llamada vuelve al vencer su plazo, incluso con el servidor colgado y la cola de envío llena.
 - Cancelar `ctx` devuelve el control de inmediato. Un error por plazo o cancelación deja el resultado desconocido: el comando pudo ejecutarse o ejecutarse después de que la llamada volvió.
 
 ## Tests
 
-Requieren un Dragonfly real; sin las variables se omiten. Ver `redis_test.go`.
+Requieren un servidor real; sin las variables se omiten. La del contenedor activa las pruebas que lo pausan y reinician.
+
+```sh
+docker run -d --name df-test -p 127.0.0.1:6399:6379 ghcr.io/dragonflydb/dragonfly:v2.2.1 --maxmemory=512mb --proactor_threads=2 --dbnum=16
+PLATFORM_REDIS_TEST_URL=redis://127.0.0.1:6399 PLATFORM_REDIS_TEST_CONTAINER=df-test go test ./cache/redis
+```
+
+## Decisiones internas
+
+- `AlwaysPipelining` mantiene un lector en cada conexión: el plazo de una llamada no corta el socket compartido y una conexión caída se nota enseguida. También deja el saludo inicial como único intercambio síncrono, y por eso un error de contexto con el plazo propio vigente significa "nunca se envió".
+- Cada comando corre en su goroutine porque la librería ignora `ctx` con la cola llena o mientras conecta.
+- El saludo ignora el plazo de quien abre la conexión: los demás esperan esa misma conexión.
+- La respuesta `LOADING` de un script no prueba que no se ejecutó, y por eso `Eval` no se repite en ese caso.
+- Son 4 conexiones fijas: el valor por defecto baja con `GOMAXPROCS`, y 8 rindió peor en las pruebas.
+- Cada suscripción usa su propia conexión.

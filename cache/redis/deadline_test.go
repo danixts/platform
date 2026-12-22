@@ -10,7 +10,6 @@ import (
 	"time"
 )
 
-// Four connections of 1024 ring slots each hold 4096 commands.
 const floodCallers = 6000
 
 func warmConnections(t *testing.T, c *Client) {

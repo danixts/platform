@@ -6,18 +6,10 @@ import (
 )
 
 type Config struct {
-	BaseURL string
-	Timeout time.Duration
-	// SyncTimeout aplica solo a uploads con WaitForProcessed=true.
-	// Si 0, se usa max(Timeout, 60s) para que el cliente nunca corte antes
-	// que el server (MEDIA_SYNC_TIMEOUT default 30s) + margen de red.
+	BaseURL     string
+	Timeout     time.Duration
 	SyncTimeout time.Duration
-	// Transport overrides the HTTP transport for both httpClient and
-	// syncClient. If nil, New builds a tuned *http.Transport (see
-	// defaultTransport in client.go) instead of inheriting Go's default,
-	// whose MaxIdleConnsPerHost of 2 forces a fresh TCP+TLS handshake past
-	// the second concurrent upload.
-	Transport http.RoundTripper
+	Transport   http.RoundTripper
 }
 
 type UploadOptions struct {
@@ -42,10 +34,9 @@ type VariantResp struct {
 }
 
 type MediaResp struct {
-	UID      string `json:"uid"`
-	URL      string `json:"url"`
-	BlurHash string `json:"blurhash,omitempty"`
-	// DominantColor: deprecated en favor de Palette[0]; se mantiene por compat.
+	UID           string        `json:"uid"`
+	URL           string        `json:"url"`
+	BlurHash      string        `json:"blurhash,omitempty"`
 	DominantColor string        `json:"dominant_color,omitempty"`
 	Palette       []string      `json:"palette,omitempty"`
 	Width         int           `json:"width,omitempty"`

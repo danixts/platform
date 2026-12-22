@@ -15,12 +15,6 @@ import (
 	"time"
 )
 
-// Integration tests run against a real server:
-//
-//	docker run -d --name df-test -p 127.0.0.1:6399:6379 ghcr.io/dragonflydb/dragonfly:v2.2.0 --maxmemory=512mb --proactor_threads=2 --dbnum=16
-//	PLATFORM_REDIS_TEST_URL=redis://127.0.0.1:6399 PLATFORM_REDIS_TEST_CONTAINER=df-test go test ./cache/redis
-//
-// The container variable enables the tests that pause and restart the server.
 const (
 	urlEnv       = "PLATFORM_REDIS_TEST_URL"
 	containerEnv = "PLATFORM_REDIS_TEST_CONTAINER"

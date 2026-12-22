@@ -9,8 +9,6 @@ import (
 	"time"
 )
 
-// Half of the callers have a deadline shorter than the handshake. The others
-// have time to spare and must not inherit it.
 func TestShortDeadlineDoesNotFailOtherCallers(t *testing.T) {
 	c, ctx := newTestClient(t)
 	name := container(t)

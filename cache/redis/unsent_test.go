@@ -124,7 +124,6 @@ func TestLoadingServerIsRetried(t *testing.T) {
 	}
 }
 
-// serveLoading speaks enough RESP to refuse INCR until the given time.
 func serveLoading(listener net.Listener, until time.Time) {
 	for {
 		conn, err := listener.Accept()

@@ -14,25 +14,13 @@ const (
 	minResubscribeDelay = 100 * time.Millisecond
 	maxResubscribeDelay = 2 * time.Second
 	listenerBuffer      = 4096
-	// How long a cancelled subscription waits for its connection to close.
-	closeGrace = 500 * time.Millisecond
+	closeGrace          = 500 * time.Millisecond
 )
 
-// ErrClosed is returned by commands and subscriptions whose client was closed.
 var ErrClosed = errors.New("platform/cache/redis: client closed")
 
-// ErrSlowListener reaches OnError when messages are dropped because OnMessage
-// fell behind.
 var ErrSlowListener = errors.New("platform/cache/redis: slow listener, messages dropped")
 
-// Listener receives the events of one subscription. Only OnMessage is required.
-// OnSubscribe runs after every successful subscription, including the ones that
-// follow a reconnection.
-//
-// OnSubscribe and OnMessage run one at a time in arrival order, with up to 4096
-// events waiting; further ones are dropped and OnError receives ErrSlowListener
-// once until the backlog drains. That report can run while OnMessage is busy.
-// No callback runs after Subscribe returns.
 type Listener struct {
 	OnMessage   func(payload string)
 	OnSubscribe func()
@@ -43,16 +31,12 @@ func (c *Client) Publish(ctx context.Context, channel, payload string) error {
 	return c.do(ctx, c.underlying.B().Publish().Channel(channel).Message(payload).Build()).Error()
 }
 
-// Subscribe delivers the messages of channel until ctx ends or the client is
-// closed, resubscribing after a lost connection. It blocks, and messages
-// published while disconnected are lost.
 func (c *Client) Subscribe(ctx context.Context, channel string, listener Listener) error {
 	return c.listen(ctx, listener, func() valkey.Completed {
 		return c.underlying.B().Subscribe().Channel(channel).Build()
 	})
 }
 
-// PSubscribe is Subscribe for every channel matching pattern.
 func (c *Client) PSubscribe(ctx context.Context, pattern string, listener Listener) error {
 	return c.listen(ctx, listener, func() valkey.Completed {
 		return c.underlying.B().Psubscribe().Pattern(pattern).Build()
@@ -85,8 +69,6 @@ func (c *Client) listen(ctx context.Context, listener Listener, command func() v
 	}
 }
 
-// Each subscription owns a connection, and closing it drops the subscription
-// on the server. Opening and closing it ignore ctx, hence the goroutine.
 func (c *Client) receive(ctx context.Context, cmd valkey.Completed, listener Listener, subscribed func()) error {
 	queue := startDelivery(listener, func() bool { return ctx.Err() != nil || c.lifetime.Err() != nil })
 	defer queue.close()
@@ -141,8 +123,6 @@ type delivered struct {
 	subscribed bool
 }
 
-// delivery keeps callbacks off the reading side: a handler that blocks it would
-// leave pings unanswered and drop the connection.
 type delivery struct {
 	listener    Listener
 	stopped     func() bool
@@ -179,8 +159,6 @@ func (d *delivery) push(event delivered) {
 	}
 }
 
-// close delivers what is queued, unless the subscription ended, and waits for
-// the running callbacks.
 func (d *delivery) close() {
 	close(d.closed)
 	d.workers.Wait()

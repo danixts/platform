@@ -63,3 +63,9 @@ type MediaResp struct {
     Variants      []VariantResp // { Name, URL, Width, Height }
 }
 ```
+
+## Timeouts y transporte
+
+- `SyncTimeout` aplica solo a uploads con `WaitForProcessed=true`. En 0 usa el mayor entre `Timeout` y 60s, para no cortar antes que el servidor (`MEDIA_SYNC_TIMEOUT`, 30s por defecto).
+- `Transport` reemplaza el transporte ajustado, que evita abrir una conexión nueva desde el segundo upload simultáneo.
+- `DominantColor` está obsoleto: usa `Palette[0]`.

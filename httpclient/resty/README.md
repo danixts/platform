@@ -61,3 +61,7 @@ if code, ok := resty.HTTPStatusCode(err); ok {
     // code == 404, 401, etc.
 }
 ```
+
+## Transporte
+
+Por defecto amplía el pool de conexiones inactivas: el de Go depende de `GOMAXPROCS` y con 500m de CPU deja solo 2 por host. `Transport` lo reemplaza.

@@ -67,3 +67,8 @@ Para queries complejas:
 ```go
 repo.DB.WithContext(ctx).Raw("SELECT ...").Scan(&result)
 ```
+
+## Notas
+
+- `PrepareStmt` viene apagado: los prepared statements del servidor fallan con PgBouncer en modo transacción. Actívalo solo en modo sesión.
+- El logger respeta el umbral de consulta lenta configurado y no registra `ErrRecordNotFound`.

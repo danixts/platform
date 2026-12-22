@@ -45,9 +45,6 @@ func New(cfg Config) (*gorm.DB, error) {
 	}
 	applyDefaults(&cfg)
 
-	// A plain LogMode keeps GORM's default slow threshold and logs every
-	// ErrRecordNotFound. The first ignores the configured SlowThreshold; the
-	// second floods logs with benign "record not found" from optional lookups.
 	gormLog := gormlogger.New(
 		log.New(os.Stdout, "", log.LstdFlags),
 		gormlogger.Config{
@@ -114,9 +111,6 @@ func applyDefaults(cfg *Config) {
 		cfg.SlowThreshold = defaultSlowThreshold
 	}
 	if cfg.PrepareStmt == nil {
-		// Default off: server-side prepared statements break under PgBouncer
-		// transaction mode. Services that pool through pgbouncer-tx are safe by
-		// default; set PrepareStmt=&true explicitly to opt back in (session mode).
 		f := false
 		cfg.PrepareStmt = &f
 	}

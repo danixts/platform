@@ -106,3 +106,12 @@ app.Use(middleware.RequestID())
 
 rid := middleware.RequestIDFromContext(c)
 ```
+
+## Access log
+
+- No registra las rutas de salud ni `/metrics`.
+- `WithAccessLogFields` agrega campos propios; omite los vacíos y corre después del handler, así que ve lo que guardaron otros middlewares.
+- El status sale del error cuando todavía no se escribió la respuesta. Un error de dominio con `HTTPStatus() int` se registra con su propio status, no como 500.
+- No mide el cuerpo de `text/event-stream`: leerlo bloquearía la respuesta.
+- La ruta registrada es la plantilla, sin ids.
+- El request ID sale de `RequestID()`; sin ese middleware, del header.

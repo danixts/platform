@@ -87,3 +87,10 @@ user, err := nats.Call[CreateUserReq, UserResp](ctx, client, "user.create", req)
 | `Handler` | fire-and-forget, solo subject + bytes |
 | `MsgHandler` | acceso al `*nats.Msg` completo (req/reply) |
 | `SubscribeJSON[T]` | unmarshal automático + acceso al msg |
+
+## Límites y concurrencia
+
+- Sin plazo en `ctx`, `Request`, `RequestJSON` y `Call` esperan 10s como máximo.
+- `SubscribeWithOptions` y `QueueSubscribeWithOptions` aceptan `SubscribeOptions`. El valor cero atiende los mensajes de a uno y en orden.
+- `Workers > 1` los reparte entre goroutines y **no conserva el orden**. Cada worker acumula hasta 4 mensajes antes de frenar la entrega. Al desuscribir no se espera a los que están en curso.
+- `PendingMsgLimit` y `PendingBytesLimit` amplían el buffer; al superarlo, NATS descarta mensajes sin avisar.

@@ -15,14 +15,11 @@ const (
 	commandTimeout     = 3 * time.Second
 	maxReadRetries     = 3
 	minRetryBackoff    = 8 * time.Millisecond
-	// 1<<2 connections. The library default follows GOMAXPROCS, which leaves CPU limited pods with fewer.
-	pipelineMultiplex = 2
+	pipelineMultiplex  = 2
 )
 
-// KeepTTL makes Set overwrite a value without touching its expiration.
 const KeepTTL time.Duration = -1
 
-// NoExpiry is what TTL reports for a key that never expires.
 const NoExpiry time.Duration = -1
 
 const compareAndDeleteScript = `if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0`
@@ -70,7 +67,6 @@ func New(cfg Config) (*Client, error) {
 	return client, nil
 }
 
-// The library dials without a context, so a late client is closed once it arrives.
 func connect(ctx context.Context, opts valkey.ClientOption) (valkey.Client, error) {
 	type attempt struct {
 		client valkey.Client
@@ -99,8 +95,6 @@ func connect(ctx context.Context, opts valkey.ClientOption) (valkey.Client, erro
 	}
 }
 
-// AlwaysPipelining keeps a reader on every connection, so one caller's deadline
-// cannot tear down a shared socket and a dropped idle one is noticed at once.
 func clientOptions(url string) (valkey.ClientOption, error) {
 	opts, err := valkey.ParseURL(url)
 	if err != nil {
@@ -121,7 +115,6 @@ func clientOptions(url string) (valkey.ClientOption, error) {
 	return opts, nil
 }
 
-// The library retries reads without limit when the context has no deadline.
 func retryDelay(attempts int, _ valkey.Completed, _ error) time.Duration {
 	if attempts > maxReadRetries {
 		return -1
@@ -129,9 +122,6 @@ func retryDelay(attempts int, _ valkey.Completed, _ error) time.Duration {
 	return minRetryBackoff << (attempts - 1)
 }
 
-// A command that may have reached the server is never repeated unless it only
-// reads: a second SetNX, Incr, Publish or Eval could run twice. One that surely
-// did not run is repeated while the outage is short.
 func (c *Client) do(ctx context.Context, cmd valkey.Completed) valkey.ValkeyResult {
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
@@ -159,8 +149,6 @@ func (c *Client) do(ctx context.Context, cmd valkey.Completed) valkey.ValkeyResu
 	}
 }
 
-// The library ignores ctx while its queue is full or a connection is being
-// opened, so the call runs apart and the caller leaves at its deadline.
 func (c *Client) attempt(ctx context.Context, cmd valkey.Completed) valkey.ValkeyResult {
 	result := make(chan valkey.ValkeyResult, 1)
 	go func() { result <- c.underlying.Do(ctx, cmd) }()
@@ -202,14 +190,11 @@ func (c *Client) Get(ctx context.Context, key string) (value string, found bool,
 	return stored, true, nil
 }
 
-// Lookup is the answer for one key of MGet.
 type Lookup struct {
 	Value string
 	Found bool
 }
 
-// MGet reads several keys in one round trip and answers in the order of keys.
-// A key that does not hold a string is reported as not found.
 func (c *Client) MGet(ctx context.Context, keys ...string) ([]Lookup, error) {
 	if len(keys) == 0 {
 		return nil, nil
@@ -248,9 +233,6 @@ func (c *Client) Set(ctx context.Context, key, value string, ttl time.Duration) 
 	return c.do(ctx, cmd).Error()
 }
 
-// SetNX stores value only when key is absent and reports whether it did. An
-// error leaves the outcome unknown: the write may have reached the server, or
-// may still reach it after the call returned.
 func (c *Client) SetNX(ctx context.Context, key, value string, ttl time.Duration) (bool, error) {
 	set := c.underlying.B().Set().Key(key).Value(value).Nx()
 	var cmd valkey.Completed
@@ -272,8 +254,6 @@ func (c *Client) SetNX(ctx context.Context, key, value string, ttl time.Duration
 	return true, nil
 }
 
-// CompareAndDelete removes key only while it still holds value, which releases
-// a lock without stealing the one another owner took after it expired.
 func (c *Client) CompareAndDelete(ctx context.Context, key, value string) (bool, error) {
 	deleted, err := c.Eval(ctx, compareAndDeleteScript, []string{key}, value)
 	if err != nil {
@@ -282,7 +262,6 @@ func (c *Client) CompareAndDelete(ctx context.Context, key, value string) (bool,
 	return deleted == 1, nil
 }
 
-// Eval runs a Lua script that returns an integer.
 func (c *Client) Eval(ctx context.Context, script string, keys []string, args ...string) (int64, error) {
 	cmd := c.underlying.B().Eval().Script(script).Numkeys(int64(len(keys))).Key(keys...).Arg(args...).Build()
 	return c.do(ctx, cmd).AsInt64()
@@ -318,8 +297,6 @@ func (c *Client) Expire(ctx context.Context, key string, ttl time.Duration) erro
 	return c.do(ctx, cmd).Error()
 }
 
-// TTL reports the remaining life of key: found is false when the key does not
-// exist and ttl is NoExpiry when it never expires.
 func (c *Client) TTL(ctx context.Context, key string) (ttl time.Duration, found bool, err error) {
 	millis, err := c.do(ctx, c.underlying.B().Pttl().Key(key).Build()).AsInt64()
 	switch {
@@ -333,8 +310,6 @@ func (c *Client) TTL(ctx context.Context, key string) (ttl time.Duration, found 
 	return time.Duration(millis) * time.Millisecond, true, nil
 }
 
-// Scan returns every key matching pattern, without repetitions. count is the
-// per round trip hint and is ignored when not positive.
 func (c *Client) Scan(ctx context.Context, pattern string, count int64) ([]string, error) {
 	var (
 		keys   []string
@@ -375,7 +350,6 @@ func (c *Client) HGetAll(ctx context.Context, key string) (map[string]string, er
 	return c.do(ctx, c.underlying.B().Hgetall().Key(key).Build()).AsStrMap()
 }
 
-// Rename moves key to newKey and reports false when key does not exist.
 func (c *Client) Rename(ctx context.Context, key, newKey string) (bool, error) {
 	err := c.do(ctx, c.underlying.B().Rename().Key(key).Newkey(newKey).Build()).Error()
 	if reply, ok := valkey.IsValkeyErr(err); ok && strings.Contains(strings.ToLower(reply.Error()), "no such key") {

@@ -9,7 +9,8 @@ response envelope, structured logging and a handful of utilities.
 
 - **Thin wrappers, not frameworks.** Every client exposes `New(Config)`
   and a small surface. When the wrapper is not enough, `Raw()` returns
-  the underlying library client so you can use it directly.
+  the underlying library client so you can use it directly. `cache/redis`
+  is the exception: it hides its client on purpose.
 - **Context-first.** All I/O takes `context.Context` as its first
   parameter.
 - **No hidden panics.** The only exception is `MustFromContext`, which

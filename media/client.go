@@ -19,11 +19,6 @@ type Client struct {
 	syncClient *http.Client
 }
 
-// closeBody drains the body before closing so the underlying connection can
-// return to the pool. An undrained body (e.g. after reading only the first
-// 512 bytes of an error response) makes http.Client open a fresh connection
-// per request instead of reusing one, which collapses keep-alive exactly
-// during an upstream incident when error bodies get large.
 func closeBody(rc io.ReadCloser) {
 	_, _ = io.Copy(io.Discard, rc)
 	_ = rc.Close()
@@ -35,8 +30,6 @@ const (
 	defaultIdleConnTimeout     = 90 * time.Second
 )
 
-// defaultTransport tunes connection pooling for the media service host.
-// Cloned from http.DefaultTransport so TLS/proxy/dialer defaults stay intact.
 func defaultTransport() *http.Transport {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.MaxIdleConns = defaultMaxIdleConns
@@ -52,7 +45,6 @@ func New(cfg Config) *Client {
 	}
 	syncTimeout := cfg.SyncTimeout
 	if syncTimeout == 0 {
-		// Default: server tope ~30s; damos 60s para cubrir red + retry interno.
 		syncTimeout = 60 * time.Second
 		if timeout > syncTimeout {
 			syncTimeout = timeout

@@ -26,7 +26,6 @@ const (
 
 const proxySentinel = "platform-proxy-sentinel"
 
-// proxy sits between a client and the test server to inject network faults.
 type proxy struct {
 	listener  net.Listener
 	upstream  string
@@ -49,7 +48,6 @@ func serverAddress(t *testing.T) string {
 	return parsed.Host
 }
 
-// An empty upstream makes a listener that accepts and never replies.
 func startProxy(t *testing.T, upstream string, tlsConfig *tls.Config) *proxy {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")

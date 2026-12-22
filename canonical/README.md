@@ -63,3 +63,11 @@ client.PublishJSON(canonical.SubjectOutboundMeta, out)
 canonical.ProviderMeta      // "meta"
 canonical.ProviderWhatsmeow // "whatsmeow"
 ```
+
+## Notas
+
+- `Block` es JSON crudo: discrimina con `BlockTypeOf` y las constantes `BlockType*`. `MustMarshalBlock` hace panic si el tipo no se puede serializar.
+- `FlowBlock` solo se ve nativo por Meta Cloud API; los demás canales muestran `FallbackText`.
+- `FlowResponseEvent.CorrelationToken` repite el token del `FlowBlock` enviado, para saber qué conversación y nodo esperaban la respuesta. `Fields` trae los datos ya interpretados y `RawResponse` el original.
+- Formatos: `MessageUID` es UUID v7, `ReceivedAt` es ISO 8601 en UTC, `ActionID` es `{block_uid}:{option_id}`, `Channel` es `whatsapp`, `messenger` o `instagram`, `Formatting` es `markdown` o `plain`, `StatusEvent.Status` es `delivered`, `read` o `failed`.
+- `TypingPayload` se publica en `SubjectTypingPrefix` + `session_uid`.

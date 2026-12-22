@@ -67,7 +67,6 @@ type slowSubscriber struct {
 	received []string
 }
 
-// The handler blocks on the "block" payload until release receives a value.
 func startSlowSubscriber(t *testing.T, c *Client, channel string) *slowSubscriber {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())

@@ -39,3 +39,7 @@ log := logger.Get()
 | `Warn()` | condiciones anómalas no fatales |
 | `Error()` | errores manejados |
 | `Fatal()` | error irrecuperable, termina el proceso |
+
+## Formato de `time`
+
+Es Unix en milisegundos: evita una reserva de memoria por línea.
