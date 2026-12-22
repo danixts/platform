@@ -2,9 +2,12 @@ package redis
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/valkey-io/valkey-go"
@@ -22,11 +25,14 @@ const KeepTTL time.Duration = -1
 
 const NoExpiry time.Duration = -1
 
+var errNotDialed = errors.New("platform/cache/redis: not connected yet")
+
 const compareAndDeleteScript = `if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0`
 
 type Config struct {
 	URL         string
 	PingTimeout time.Duration
+	LazyConnect bool
 }
 
 type Client struct {
@@ -43,9 +49,20 @@ func New(cfg Config) (*Client, error) {
 	if cfg.PingTimeout == 0 {
 		cfg.PingTimeout = defaultPingTimeout
 	}
+	lifetime, shutdown := context.WithCancel(context.Background())
 	opts, err := clientOptions(cfg.URL)
 	if err != nil {
+		shutdown()
 		return nil, fmt.Errorf("parse redis url: %w", err)
+	}
+	opts.DialCtxFn = dialGreeted(lifetime, opts.DialCtxFn)
+	if cfg.LazyConnect {
+		underlying, err := connectLater(opts)
+		if err != nil {
+			shutdown()
+			return nil, fmt.Errorf("open redis: %w", err)
+		}
+		return &Client{underlying: underlying, lifetime: lifetime, shutdown: shutdown}, nil
 	}
 	pingCtx, cancel := context.WithTimeout(context.Background(), cfg.PingTimeout)
 	defer cancel()
@@ -54,9 +71,9 @@ func New(cfg Config) (*Client, error) {
 		underlying, err = connect(pingCtx, opts)
 	}
 	if err != nil {
+		shutdown()
 		return nil, fmt.Errorf("ping redis: %w", err)
 	}
-	lifetime, shutdown := context.WithCancel(context.Background())
 	client := &Client{underlying: underlying, lifetime: lifetime, shutdown: shutdown}
 
 	if err := client.Ping(pingCtx); err != nil {
@@ -65,6 +82,26 @@ func New(cfg Config) (*Client, error) {
 		return nil, fmt.Errorf("ping redis: %w", err)
 	}
 	return client, nil
+}
+
+func connectLater(opts valkey.ClientOption) (valkey.Client, error) {
+	var opened atomic.Bool
+	dial := opts.DialCtxFn
+	opts.DialCtxFn = func(ctx context.Context, address string, dialer *net.Dialer, config *tls.Config) (net.Conn, error) {
+		if !opened.Load() {
+			return nil, &unsentError{errNotDialed}
+		}
+		return dial(ctx, address, dialer, config)
+	}
+	client, err := valkey.NewClient(opts)
+	opened.Store(true)
+	if client != nil && errors.Is(err, errNotDialed) {
+		return client, nil
+	}
+	if client != nil {
+		client.Close()
+	}
+	return nil, err
 }
 
 func connect(ctx context.Context, opts valkey.ClientOption) (valkey.Client, error) {
@@ -105,7 +142,6 @@ func clientOptions(url string) (valkey.ClientOption, error) {
 	opts.AlwaysPipelining = true
 	opts.PipelineMultiplex = pipelineMultiplex
 	opts.RetryDelay = retryDelay
-	opts.DialCtxFn = dialGreeted(opts.DialCtxFn)
 	if opts.ConnWriteTimeout == 0 {
 		opts.ConnWriteTimeout = commandTimeout
 	}
@@ -123,6 +159,9 @@ func retryDelay(attempts int, _ valkey.Completed, _ error) time.Duration {
 }
 
 func (c *Client) do(ctx context.Context, cmd valkey.Completed) valkey.ValkeyResult {
+	if c.lifetime.Err() != nil {
+		return valkey.NewErrorResult(ErrClosed)
+	}
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
 	cmd = cmd.Pin()

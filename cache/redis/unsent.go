@@ -28,6 +28,7 @@ type greetedConn struct {
 	net.Conn
 	opened  time.Time
 	greeted atomic.Bool
+	detach  func() bool
 }
 
 func (c *greetedConn) SetDeadline(deadline time.Time) error {
@@ -40,9 +41,16 @@ func (c *greetedConn) SetDeadline(deadline time.Time) error {
 func (c *greetedConn) Read(buffer []byte) (int, error) {
 	n, err := c.Conn.Read(buffer)
 	if n > 0 {
-		c.greeted.Store(true)
+		if c.greeted.CompareAndSwap(false, true) {
+			c.detach()
+		}
 	}
 	return n, c.mark(err)
+}
+
+func (c *greetedConn) Close() error {
+	c.detach()
+	return c.Conn.Close()
 }
 
 func (c *greetedConn) Write(data []byte) (int, error) {
@@ -59,10 +67,11 @@ func (c *greetedConn) mark(err error) error {
 
 type dialFunc = func(context.Context, string, *net.Dialer, *tls.Config) (net.Conn, error)
 
-func dialGreeted(custom dialFunc) dialFunc {
+func dialGreeted(lifetime context.Context, custom dialFunc) dialFunc {
 	return func(ctx context.Context, address string, dialer *net.Dialer, config *tls.Config) (conn net.Conn, err error) {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dialer.Timeout)
 		defer cancel()
+		defer context.AfterFunc(lifetime, cancel)()
 		switch {
 		case custom != nil:
 			conn, err = custom(ctx, address, dialer, config)
@@ -74,7 +83,8 @@ func dialGreeted(custom dialFunc) dialFunc {
 		if err != nil {
 			return nil, &unsentError{err}
 		}
-		return &greetedConn{Conn: conn, opened: time.Now()}, nil
+		abandon := context.AfterFunc(lifetime, func() { _ = conn.Close() })
+		return &greetedConn{Conn: conn, opened: time.Now(), detach: abandon}, nil
 	}
 }
 

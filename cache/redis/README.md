@@ -15,6 +15,12 @@ client, err := redis.New(redis.Config{
 
 La URL admite `redis://[usuario:clave@]host:puerto[/base]` y `rediss://` para TLS; la clave va codificada (percent encoding). Parámetros: `?skip_verify=true`, `?dial_timeout=2s` y `?max_retries=0`, que desactiva los reintentos de lectura.
 
+### Conexión diferida
+
+Con `LazyConnect: true`, `New` no abre conexiones ni hace ping: solo falla si la URL es inválida. La primera operación conecta, y si el servidor está caído o mudo devuelve error como cualquier corte; el cliente se recupera solo. `PingTimeout` no se usa. Una clave incorrecta aparece recién en la primera operación. No funciona con URLs `master_set` (Sentinel): `New` devuelve error.
+
+`Close` también corta las conexiones que todavía se están abriendo.
+
 ## Operaciones básicas
 
 ```go
