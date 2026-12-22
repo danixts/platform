@@ -94,3 +94,14 @@ func TestScriptErrorIsNotTakenForLoading(t *testing.T) {
 	expectValue(t, c, key, "1", true)
 	must(t, c.Delete(ctx, key))
 }
+
+func TestClosedClientReportsErrClosed(t *testing.T) {
+	c, ctx := newTestClient(t)
+	warmConnections(t, c)
+	must(t, c.Close())
+	for range 20 {
+		if _, err := c.Incr(ctx, "k"); !errors.Is(err, ErrClosed) {
+			t.Fatalf("closed client = %v", err)
+		}
+	}
+}

@@ -18,7 +18,7 @@ const (
 	closeGrace = 500 * time.Millisecond
 )
 
-// ErrClosed is returned by a subscription whose client was closed.
+// ErrClosed is returned by commands and subscriptions whose client was closed.
 var ErrClosed = errors.New("platform/cache/redis: client closed")
 
 // ErrSlowListener reaches OnError when messages are dropped because OnMessage

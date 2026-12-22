@@ -91,6 +91,8 @@ err = client.PSubscribe(ctx, "events:*", redis.Listener{OnMessage: handle})
 - Las escrituras no se reintentan. Las lecturas, hasta 3 veces (ninguna con `max_retries=0`).
 - Un comando que con certeza no se ejecutó (no hubo conexión, o el servidor respondió `LOADING`; esto último no aplica a `Eval`) se repite durante los primeros 2s de la caída, sea lectura o escritura. Si la caída dura más, las llamadas fallan de inmediato hasta que el servidor vuelva.
 - Si la conexión se corta con el comando en vuelo, una escritura devuelve error y no se repite: no la trates como "no se ejecutó".
+- El saludo inicial de cada conexión tiene 1s fijo, que `dial_timeout` no cambia: un servidor que tarda más en responderlo se trata como caído.
+- Después de `Close`, toda llamada devuelve `redis.ErrClosed`.
 - Cada llamada vuelve al vencer su plazo, incluso con el servidor colgado y la cola de envío llena.
 - Cancelar `ctx` devuelve el control de inmediato. Un error por plazo o cancelación deja el resultado desconocido: el comando pudo ejecutarse o ejecutarse después de que la llamada volvió.
 

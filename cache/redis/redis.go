@@ -2,6 +2,7 @@ package redis
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -138,6 +139,9 @@ func (c *Client) do(ctx context.Context, cmd valkey.Completed) valkey.ValkeyResu
 	for {
 		reply := c.attempt(ctx, cmd)
 		if !neverRan(ctx, cmd, reply.Error()) {
+			if errors.Is(reply.NonValkeyError(), valkey.ErrClosing) {
+				return valkey.NewErrorResult(ErrClosed)
+			}
 			if reply.NonValkeyError() == nil {
 				c.outage.over()
 			}
