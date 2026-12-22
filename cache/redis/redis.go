@@ -46,20 +46,50 @@ func New(cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse redis url: %w", err)
 	}
-	underlying, err := valkey.NewClient(opts)
+	pingCtx, cancel := context.WithTimeout(context.Background(), cfg.PingTimeout)
+	defer cancel()
+	underlying, err := connect(pingCtx, opts)
 	if err != nil {
 		return nil, fmt.Errorf("ping redis: %w", err)
 	}
 	lifetime, shutdown := context.WithCancel(context.Background())
 	client := &Client{underlying: underlying, lifetime: lifetime, shutdown: shutdown}
 
-	pingCtx, cancel := context.WithTimeout(context.Background(), cfg.PingTimeout)
-	defer cancel()
 	if err := client.Ping(pingCtx); err != nil {
-		_ = client.Close()
+		shutdown()
+		go underlying.Close()
 		return nil, fmt.Errorf("ping redis: %w", err)
 	}
 	return client, nil
+}
+
+// The library dials without a context, so a late client is closed once it arrives.
+func connect(ctx context.Context, opts valkey.ClientOption) (valkey.Client, error) {
+	type attempt struct {
+		client valkey.Client
+		err    error
+	}
+	result := make(chan attempt, 1)
+	go func() {
+		client, err := valkey.NewClient(opts)
+		if err != nil && client != nil {
+			client.Close()
+			client = nil
+		}
+		result <- attempt{client, err}
+	}()
+
+	select {
+	case dialed := <-result:
+		return dialed.client, dialed.err
+	case <-ctx.Done():
+		go func() {
+			if dialed := <-result; dialed.client != nil {
+				dialed.client.Close()
+			}
+		}()
+		return nil, ctx.Err()
+	}
 }
 
 // AlwaysPipelining keeps a reader on every connection, so one caller's deadline
@@ -76,6 +106,9 @@ func clientOptions(url string) (valkey.ClientOption, error) {
 	opts.RetryDelay = retryDelay
 	if opts.ConnWriteTimeout == 0 {
 		opts.ConnWriteTimeout = commandTimeout
+	}
+	if opts.Dialer.Timeout == 0 {
+		opts.Dialer.Timeout = commandTimeout
 	}
 	return opts, nil
 }
