@@ -52,7 +52,7 @@ func New(cfg Config) (*Client, error) {
 	pingCtx, cancel := context.WithTimeout(context.Background(), cfg.PingTimeout)
 	defer cancel()
 	underlying, err := connect(pingCtx, opts)
-	for retry := new(outage); neverRan(err) && retry.wait(pingCtx); {
+	for retry := new(outage); unavailable(pingCtx, err) && retry.wait(pingCtx); {
 		underlying, err = connect(pingCtx, opts)
 	}
 	if err != nil {
@@ -137,13 +137,19 @@ func (c *Client) do(ctx context.Context, cmd valkey.Completed) valkey.ValkeyResu
 	cmd = cmd.Pin()
 	for {
 		reply := c.attempt(ctx, cmd)
-		if !neverRan(reply.Error()) {
+		if !neverRan(ctx, cmd, reply.Error()) {
 			if reply.NonValkeyError() == nil {
 				c.outage.over()
 			}
 			return reply
 		}
-		if c.lifetime.Err() != nil || !c.outage.wait(ctx) {
+		if c.lifetime.Err() != nil {
+			return valkey.NewErrorResult(ErrClosed)
+		}
+		if !c.outage.wait(ctx) {
+			if ctx.Err() != nil {
+				return valkey.NewErrorResult(fmt.Errorf("%w: %w", ctx.Err(), reply.Error()))
+			}
 			return reply
 		}
 	}
