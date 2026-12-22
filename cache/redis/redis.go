@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -40,6 +41,7 @@ type Client struct {
 	lifetime   context.Context
 	shutdown   context.CancelFunc
 	outage     outage
+	pops       sync.RWMutex
 }
 
 func New(cfg Config) (*Client, error) {
@@ -164,9 +166,12 @@ func (c *Client) do(ctx context.Context, cmd valkey.Completed) valkey.ValkeyResu
 	}
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
-	cmd = cmd.Pin()
+	return c.run(ctx, cmd.Pin(), c.attempt)
+}
+
+func (c *Client) run(ctx context.Context, cmd valkey.Completed, send func(context.Context, valkey.Completed) valkey.ValkeyResult) valkey.ValkeyResult {
 	for {
-		reply := c.attempt(ctx, cmd)
+		reply := send(ctx, cmd)
 		if !neverRan(ctx, cmd, reply.Error()) {
 			if errors.Is(reply.NonValkeyError(), valkey.ErrClosing) {
 				return valkey.NewErrorResult(ErrClosed)
@@ -210,6 +215,8 @@ func (c *Client) Close() error {
 		return nil
 	}
 	c.shutdown()
+	c.pops.Lock()
+	defer c.pops.Unlock()
 	c.underlying.Close()
 	return nil
 }
