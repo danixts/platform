@@ -80,7 +80,8 @@ err = client.PSubscribe(ctx, "events:*", redis.Listener{OnMessage: handle})
 
 - Cada comando tiene un máximo de 3s, o menos si `ctx` vence antes.
 - Las escrituras no se reintentan. Las lecturas, hasta 3 veces.
-- Cancelar `ctx` devuelve el control de inmediato; el comando ya enviado puede ejecutarse.
+- Cada llamada vuelve al vencer su plazo, incluso con el servidor colgado y la cola de envío llena.
+- Cancelar `ctx` devuelve el control de inmediato. Un error por plazo o cancelación deja el resultado desconocido: el comando pudo ejecutarse o ejecutarse después de que la llamada volvió.
 
 ## Tests
 

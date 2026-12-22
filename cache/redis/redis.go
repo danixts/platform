@@ -89,10 +89,26 @@ func retryDelay(attempts int, _ valkey.Completed, _ error) time.Duration {
 }
 
 // Writes are never retried: a repeated SetNX, Incr, Publish or Eval could run twice.
+// The library ignores ctx while its queue is full or a connection is being
+// opened, so the call runs apart and the caller leaves at its deadline.
 func (c *Client) do(ctx context.Context, cmd valkey.Completed) valkey.ValkeyResult {
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
-	return c.underlying.Do(ctx, cmd)
+
+	result := make(chan valkey.ValkeyResult, 1)
+	go func() { result <- c.underlying.Do(ctx, cmd) }()
+
+	select {
+	case reply := <-result:
+		return reply
+	case <-ctx.Done():
+	}
+	select {
+	case reply := <-result:
+		return reply
+	default:
+		return valkey.NewErrorResult(ctx.Err())
+	}
 }
 
 func (c *Client) Close() error {
@@ -136,7 +152,8 @@ func (c *Client) Set(ctx context.Context, key, value string, ttl time.Duration) 
 }
 
 // SetNX stores value only when key is absent and reports whether it did. An
-// error leaves the outcome unknown: the write may have reached the server.
+// error leaves the outcome unknown: the write may have reached the server, or
+// may still reach it after the call returned.
 func (c *Client) SetNX(ctx context.Context, key, value string, ttl time.Duration) (bool, error) {
 	set := c.underlying.B().Set().Key(key).Value(value).Nx()
 	var cmd valkey.Completed
