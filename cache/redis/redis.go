@@ -35,6 +35,7 @@ type Client struct {
 	underlying valkey.Client
 	lifetime   context.Context
 	shutdown   context.CancelFunc
+	outage     outage
 }
 
 func New(cfg Config) (*Client, error) {
@@ -51,6 +52,9 @@ func New(cfg Config) (*Client, error) {
 	pingCtx, cancel := context.WithTimeout(context.Background(), cfg.PingTimeout)
 	defer cancel()
 	underlying, err := connect(pingCtx, opts)
+	for retry := new(outage); neverRan(err) && retry.wait(pingCtx); {
+		underlying, err = connect(pingCtx, opts)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("ping redis: %w", err)
 	}
@@ -106,6 +110,7 @@ func clientOptions(url string) (valkey.ClientOption, error) {
 	opts.AlwaysPipelining = true
 	opts.PipelineMultiplex = pipelineMultiplex
 	opts.RetryDelay = retryDelay
+	opts.DialCtxFn = dialGreeted(opts.DialCtxFn)
 	if opts.ConnWriteTimeout == 0 {
 		opts.ConnWriteTimeout = commandTimeout
 	}
@@ -123,13 +128,30 @@ func retryDelay(attempts int, _ valkey.Completed, _ error) time.Duration {
 	return minRetryBackoff << (attempts - 1)
 }
 
-// Writes are never retried: a repeated SetNX, Incr, Publish or Eval could run twice.
-// The library ignores ctx while its queue is full or a connection is being
-// opened, so the call runs apart and the caller leaves at its deadline.
+// A command that may have reached the server is never repeated unless it only
+// reads: a second SetNX, Incr, Publish or Eval could run twice. One that surely
+// did not run is repeated while the outage is short.
 func (c *Client) do(ctx context.Context, cmd valkey.Completed) valkey.ValkeyResult {
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
+	cmd = cmd.Pin()
+	for {
+		reply := c.attempt(ctx, cmd)
+		if !neverRan(reply.Error()) {
+			if reply.NonValkeyError() == nil {
+				c.outage.over()
+			}
+			return reply
+		}
+		if c.lifetime.Err() != nil || !c.outage.wait(ctx) {
+			return reply
+		}
+	}
+}
 
+// The library ignores ctx while its queue is full or a connection is being
+// opened, so the call runs apart and the caller leaves at its deadline.
+func (c *Client) attempt(ctx context.Context, cmd valkey.Completed) valkey.ValkeyResult {
 	result := make(chan valkey.ValkeyResult, 1)
 	go func() { result <- c.underlying.Do(ctx, cmd) }()
 

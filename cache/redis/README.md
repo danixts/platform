@@ -11,7 +11,7 @@ client, err := redis.New(redis.Config{
 })
 ```
 
-`New` no tarda más que `PingTimeout`, aunque el servidor acepte la conexión y no responda. La marcación usa 3s salvo que la URL traiga `dial_timeout`. El cliente usa 4 conexiones, sin importar `GOMAXPROCS`.
+`New` insiste si el servidor todavía no acepta conexiones y no tarda más que `PingTimeout`, aunque el servidor acepte la conexión y no responda. La marcación usa 3s salvo que la URL traiga `dial_timeout`. El cliente usa 4 conexiones, sin importar `GOMAXPROCS`.
 
 La URL admite `redis://[usuario:clave@]host:puerto[/base]` y `rediss://` para TLS; la clave va codificada (percent encoding). Parámetros: `?skip_verify=true`, `?dial_timeout=2s` y `?max_retries=0`, que desactiva los reintentos de lectura.
 
@@ -89,6 +89,8 @@ err = client.PSubscribe(ctx, "events:*", redis.Listener{OnMessage: handle})
 
 - Cada comando tiene un máximo de 3s, o menos si `ctx` vence antes.
 - Las escrituras no se reintentan. Las lecturas, hasta 3 veces (ninguna con `max_retries=0`).
+- Un comando que con certeza no se ejecutó (no hubo conexión, o el servidor respondió `LOADING`) se repite durante los primeros 2s de la caída, sea lectura o escritura. Si la caída dura más, las llamadas fallan de inmediato hasta que el servidor vuelva.
+- Si la conexión se corta con el comando en vuelo, una escritura devuelve error y no se repite: no la trates como "no se ejecutó".
 - Cada llamada vuelve al vencer su plazo, incluso con el servidor colgado y la cola de envío llena.
 - Cancelar `ctx` devuelve el control de inmediato. Un error por plazo o cancelación deja el resultado desconocido: el comando pudo ejecutarse o ejecutarse después de que la llamada volvió.
 
