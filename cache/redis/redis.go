@@ -202,6 +202,36 @@ func (c *Client) Get(ctx context.Context, key string) (value string, found bool,
 	return stored, true, nil
 }
 
+// Lookup is the answer for one key of MGet.
+type Lookup struct {
+	Value string
+	Found bool
+}
+
+// MGet reads several keys in one round trip and answers in the order of keys.
+// A key that does not hold a string is reported as not found.
+func (c *Client) MGet(ctx context.Context, keys ...string) ([]Lookup, error) {
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	replies, err := c.do(ctx, c.underlying.B().Mget().Key(keys...).Build()).ToArray()
+	if err != nil {
+		return nil, err
+	}
+	lookups := make([]Lookup, len(replies))
+	for i := range replies {
+		value, err := replies[i].ToString()
+		if valkey.IsValkeyNil(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		lookups[i] = Lookup{Value: value, Found: true}
+	}
+	return lookups, nil
+}
+
 func (c *Client) Set(ctx context.Context, key, value string, ttl time.Duration) error {
 	set := c.underlying.B().Set().Key(key).Value(value)
 	var cmd valkey.Completed

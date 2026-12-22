@@ -25,6 +25,10 @@ client.Set(ctx, "session:abc", token, 24*time.Hour)
 value, found, err := client.Get(ctx, "session:abc")
 if !found { /* cache miss */ }
 
+// varias claves en un solo viaje, en el mismo orden
+lookups, err := client.MGet(ctx, "cfg:a", "cfg:b")
+if lookups[0].Found { use(lookups[0].Value) }
+
 // delete
 client.Delete(ctx, "session:abc", "session:xyz")
 
