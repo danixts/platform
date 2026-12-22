@@ -11,6 +11,7 @@ import (
 const (
 	popMargin    = 500 * time.Millisecond
 	unblockPause = 10 * time.Millisecond
+	maxPopWait   = 24 * time.Hour
 )
 
 type popConn struct {
@@ -27,7 +28,7 @@ func (c *Client) ListPopWait(ctx context.Context, key string, wait time.Duration
 	if c.lifetime.Err() != nil {
 		return "", false, ErrClosed
 	}
-	until := time.Now().Add(wait)
+	until := time.Now().Add(min(wait, maxPopWait))
 	ctx, cancel := context.WithDeadline(ctx, until.Add(popMargin))
 	defer cancel()
 

@@ -127,12 +127,13 @@ values, err := client.ListPop(ctx, key, 100)           // desde el principio; va
 value, found, err := client.ListPopWait(ctx, "jobs", 30*time.Second)
 ```
 
-- Usa `BLPOP` en una conexión propia: no frena a los demás comandos ni tiene el límite de 3s. `found == false` sin error significa que pasó `wait` sin elementos. `wait` debe ser positivo y se redondea hacia arriba a milisegundos.
+- El usuario de la caché necesita permiso para `CLIENT ID`.
+- Usa `BLPOP` en una conexión propia: no frena a los demás comandos ni tiene el límite de 3s. `found == false` sin error significa que pasó `wait` sin elementos. `wait` debe ser positivo, se redondea hacia arriba a milisegundos y tiene un tope de 24h.
 - Si el servidor no responde, vuelve a los `wait` más 500ms (más hasta 1s para soltar la conexión) con un error de plazo.
-- Si `ctx` termina o el cliente se cierra, vuelve enseguida y no saca nada. Cuando el servidor ya había entregado el elemento, lo devuelve con `found == true` y sin error, aunque `ctx` haya terminado: revisa `found` antes que `ctx.Err()`.
+- Si `ctx` termina o el cliente se cierra, vuelve enseguida. Cuando el servidor ya había entregado el elemento, lo devuelve con `found == true` y sin error, aunque `ctx` haya terminado: revisa `found` antes que `ctx.Err()`.
 - Con Valkey se cancela con `CLIENT UNBLOCK`, que da una respuesta definitiva. Dragonfly 2.2.1 no lo tiene y se cierra la conexión.
-- **Se puede perder un elemento** si el servidor ya lo sacó y la respuesta no llega: corte de red o caída del servidor o del proceso, plazo vencido con el servidor colgado y, en Dragonfly, una cancelación que coincide con la llegada del elemento. Un error nunca asegura que la lista quedó intacta. Si no puedes perder trabajo, no uses esto como cola.
-- Cada espera ocupa una conexión mientras dura; el máximo es 1024 entre esperas y suscripciones, y las que sobran aguardan turno. Las conexiones de una espera cancelada se descartan.
+- **Se puede perder un elemento** si el servidor ya lo sacó y la respuesta no llega: corte de red o caída del servidor o del proceso, plazo vencido con el servidor colgado y, en Dragonfly, una cancelación o un `Close` que coinciden con la llegada del elemento. En Valkey esos dos casos no pierden nada. Un error nunca asegura que la lista quedó intacta. Si no puedes perder trabajo, no uses esto como cola.
+- Cada espera ocupa una conexión mientras dura; el máximo es 1024 entre esperas y suscripciones. Las que sobran aguardan turno sin avisar, y una espera que vence así devuelve error de plazo, no `found == false`. Las conexiones usadas quedan abiertas hasta `Close`. Las conexiones de una espera cancelada se descartan.
 
 ## Pub/Sub
 
@@ -182,4 +183,4 @@ PLATFORM_REDIS_TEST_URL=redis://127.0.0.1:6399 PLATFORM_REDIS_TEST_CONTAINER=df-
 - Son 4 conexiones fijas: el valor por defecto baja con `GOMAXPROCS`, y 8 rindió peor en las pruebas.
 - Cada suscripción usa su propia conexión.
 - `ListPopWait` no le pasa `ctx` al `BLPOP`: la librería podría descartar una respuesta ya recibida. Se interrumpe desde afuera y se lee lo que contestó el servidor. Un fallo antes de enviar el `BLPOP` se reintenta como cualquier comando no enviado.
-- `Close` espera a que terminen los `ListPopWait` en curso (como mucho 1s) antes de cerrar las conexiones.
+- `Close` espera a que terminen los `ListPopWait` en curso antes de cerrar las conexiones; con el servidor colgado puede tardar 1,5s.

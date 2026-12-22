@@ -3,6 +3,7 @@ package redis
 import (
 	"context"
 	"errors"
+	"math"
 	"runtime"
 	"slices"
 	"strconv"
@@ -445,4 +446,16 @@ func TestListPopWaitRunsAtMostOnce(t *testing.T) {
 			}
 		},
 	}})
+}
+
+func TestListPopWaitAcceptsAnyLongWait(t *testing.T) {
+	c, ctx := newTestClient(t)
+	for _, wait := range []time.Duration{math.MaxInt64, 100 * 365 * 24 * time.Hour} {
+		key := testKey(t, "k")
+		time.AfterFunc(300*time.Millisecond, func() { _ = c.ListPush(ctx, key, time.Minute, "v") })
+		value, found, err := c.ListPopWait(ctx, key, wait)
+		if err != nil || !found || value != "v" {
+			t.Fatalf("wait %v = %q, %v, %v", wait, value, found, err)
+		}
+	}
 }
