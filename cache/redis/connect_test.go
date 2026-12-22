@@ -61,6 +61,24 @@ func TestFailedNewLeaksNothing(t *testing.T) {
 	waitForGoroutines(t, before+2, 15*time.Second)
 }
 
+func TestNewClosesClientThatConnectsLate(t *testing.T) {
+	server := startProxy(t, serverAddress(t), nil)
+	server.on(func(args []string) proxyAction {
+		if args[0] == "HELLO" {
+			time.Sleep(time.Second)
+		}
+		return forwardCommand
+	})
+	before := runtime.NumGoroutine()
+
+	elapsed := failingNew(t, server.url())
+	t.Logf("New returned in %v", elapsed)
+	if elapsed >= time.Second {
+		t.Fatalf("New took %v with a 500ms ping timeout", elapsed)
+	}
+	waitForGoroutines(t, before+2, 10*time.Second)
+}
+
 func TestConnectionCountIgnoresGOMAXPROCS(t *testing.T) {
 	server := startProxy(t, serverAddress(t), nil)
 	previous := runtime.GOMAXPROCS(1)

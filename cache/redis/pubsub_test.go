@@ -3,6 +3,7 @@ package redis
 import (
 	"context"
 	"errors"
+	"runtime"
 	"slices"
 	"strconv"
 	"sync"
@@ -23,6 +24,7 @@ func TestSubscribeCancelOnBlackHole(t *testing.T) {
 			defer cancel()
 			ready := newInbox()
 			done := make(chan error, 1)
+			baseline := runtime.NumGoroutine()
 			if hangBeforeSubscribe {
 				server.blackhole.Store(true)
 			}
@@ -48,6 +50,7 @@ func TestSubscribeCancelOnBlackHole(t *testing.T) {
 			case <-time.After(10 * time.Second):
 				t.Fatal("Subscribe ignored cancel")
 			}
+			waitForGoroutines(t, baseline+2, 10*time.Second)
 		})
 	}
 }
