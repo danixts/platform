@@ -60,3 +60,19 @@ func TestFailedNewLeaksNothing(t *testing.T) {
 	// Abandoned dials live until the dial timeout.
 	waitForGoroutines(t, before+2, 15*time.Second)
 }
+
+func TestConnectionCountIgnoresGOMAXPROCS(t *testing.T) {
+	server := startProxy(t, serverAddress(t), nil)
+	previous := runtime.GOMAXPROCS(1)
+	t.Cleanup(func() { runtime.GOMAXPROCS(previous) })
+
+	c, err := New(Config{URL: server.url()})
+	must(t, err)
+	t.Cleanup(func() { _ = c.Close() })
+	for i := range 200 {
+		must(t, c.Set(context.Background(), testKey(t, strconv.Itoa(i)), "v", time.Minute))
+	}
+	if got := server.accepted.Load(); got != 4 {
+		t.Fatalf("connections with GOMAXPROCS=1 = %d, want 4", got)
+	}
+}

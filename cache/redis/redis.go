@@ -14,6 +14,8 @@ const (
 	commandTimeout     = 3 * time.Second
 	maxReadRetries     = 3
 	minRetryBackoff    = 8 * time.Millisecond
+	// 1<<2 connections. The library default follows GOMAXPROCS, which leaves CPU limited pods with fewer.
+	pipelineMultiplex = 2
 )
 
 // KeepTTL makes Set overwrite a value without touching its expiration.
@@ -103,6 +105,7 @@ func clientOptions(url string) (valkey.ClientOption, error) {
 	opts.DisableRetry = false
 	opts.ForceSingleClient = true
 	opts.AlwaysPipelining = true
+	opts.PipelineMultiplex = pipelineMultiplex
 	opts.RetryDelay = retryDelay
 	if opts.ConnWriteTimeout == 0 {
 		opts.ConnWriteTimeout = commandTimeout

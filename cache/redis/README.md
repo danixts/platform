@@ -11,7 +11,7 @@ client, err := redis.New(redis.Config{
 })
 ```
 
-`New` no tarda más que `PingTimeout`, aunque el servidor acepte la conexión y no responda. La marcación usa 3s salvo que la URL traiga `dial_timeout`.
+`New` no tarda más que `PingTimeout`, aunque el servidor acepte la conexión y no responda. La marcación usa 3s salvo que la URL traiga `dial_timeout`. El cliente usa 4 conexiones, sin importar `GOMAXPROCS`.
 
 ## Operaciones básicas
 
