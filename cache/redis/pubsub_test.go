@@ -185,8 +185,8 @@ func TestNoCallbackAfterSubscribeReturns(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	s.cancel()
 	select {
-	case <-s.done:
-		t.Fatal("Subscribe returned while OnMessage was running")
+	case err := <-s.done:
+		t.Fatalf("Subscribe returned %v while OnMessage was running", err)
 	case <-time.After(300 * time.Millisecond):
 	}
 	s.release <- struct{}{}

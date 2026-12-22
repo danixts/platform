@@ -101,7 +101,7 @@ func (p *proxy) serve() {
 }
 
 func (p *proxy) pipe(client net.Conn) {
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	if p.upstream == "" {
 		_, _ = io.Copy(io.Discard, client)
 		return
@@ -111,12 +111,12 @@ func (p *proxy) pipe(client net.Conn) {
 		return
 	}
 	p.track(server)
-	defer server.Close()
+	defer func() { _ = server.Close() }()
 
 	var swallow atomic.Bool
 	go func() {
-		defer client.Close()
-		defer server.Close()
+		defer func() { _ = client.Close() }()
+		defer func() { _ = server.Close() }()
 		var swallowed []byte
 		buffer := make([]byte, 32<<10)
 		for {

@@ -85,6 +85,8 @@ func (c *Client) listen(ctx context.Context, listener Listener, command func() v
 	}
 }
 
+// Each subscription owns a connection, and closing it drops the subscription
+// on the server. Opening and closing it ignore ctx, hence the goroutine.
 func (c *Client) receive(ctx context.Context, cmd valkey.Completed, listener Listener, subscribed func()) error {
 	queue := startDelivery(listener, func() bool { return ctx.Err() != nil || c.lifetime.Err() != nil })
 	defer queue.close()
@@ -101,8 +103,6 @@ func (c *Client) receive(ctx context.Context, cmd valkey.Completed, listener Lis
 		queue.push(delivered{subscribed: true})
 	})
 
-	// Each subscription owns a connection, and closing it drops the subscription
-	// on the server. Opening and closing it ignore ctx, hence the goroutine.
 	received := make(chan error, 1)
 	released := make(chan struct{})
 	go func() {

@@ -45,6 +45,7 @@ func TestNewHonoursPingTimeoutWhenOnlyPingHangs(t *testing.T) {
 	}
 }
 
+// Abandoned dials live until the dial timeout, hence the long drain.
 func TestFailedNewLeaksNothing(t *testing.T) {
 	server := startProxy(t, "", nil)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -57,7 +58,6 @@ func TestFailedNewLeaksNothing(t *testing.T) {
 		failingNew(t, server.url())
 		failingNew(t, refused)
 	}
-	// Abandoned dials live until the dial timeout.
 	waitForGoroutines(t, before+2, 15*time.Second)
 }
 
