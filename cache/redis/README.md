@@ -104,6 +104,17 @@ err = client.HSetWithTTL(ctx, key, map[string]string{"f": "v"}, time.Hour)
 - Si `key` aparece también entre las claves a borrar, se conserva con el valor nuevo.
 - `HSetWithTTL` agrega o pisa campos sin borrar los demás y siempre renueva el TTL, que debe ser positivo. Un mapa vacío es un error.
 
+## Listas
+
+```go
+err := client.ListPush(ctx, key, time.Hour, "a", "b")  // al final, renueva el TTL
+removed, err := client.ListRemove(ctx, key, "a")       // todas las apariciones
+values, err := client.ListPop(ctx, key, 100)           // desde el principio; vacío si no hay
+```
+
+- `ListPush` es atómico y exige un TTL positivo; sin valores no hace nada.
+- `ListPop` saca los elementos del servidor: si la respuesta se pierde, se pierden.
+
 ## Pub/Sub
 
 ```go
