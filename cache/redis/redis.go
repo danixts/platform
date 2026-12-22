@@ -263,8 +263,12 @@ func (c *Client) CompareAndDelete(ctx context.Context, key, value string) (bool,
 }
 
 func (c *Client) Eval(ctx context.Context, script string, keys []string, args ...string) (int64, error) {
+	return c.eval(ctx, script, keys, args...).AsInt64()
+}
+
+func (c *Client) eval(ctx context.Context, script string, keys []string, args ...string) valkey.ValkeyResult {
 	cmd := c.underlying.B().Eval().Script(script).Numkeys(int64(len(keys))).Key(keys...).Arg(args...).Build()
-	return c.do(ctx, cmd).AsInt64()
+	return c.do(ctx, cmd)
 }
 
 func (c *Client) Incr(ctx context.Context, key string) (int64, error) {

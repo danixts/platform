@@ -78,6 +78,19 @@ fields, err := client.HGetAll(ctx, key)
 found, err := client.Rename(ctx, key, newKey)
 ```
 
+## Contadores y ventanas
+
+```go
+n, err := client.IncrBy(ctx, key, 5)
+n, err = client.IncrWithTTL(ctx, key, 1, time.Minute)    // ventana fija
+n, err = client.IncrRefreshTTL(ctx, key, 1, time.Minute) // renueva el TTL en cada llamada
+n, err = client.SlidingWindowAdd(ctx, key, time.Minute)  // eventos en el último minuto, incluido este
+```
+
+- Son atómicos (Lua). `IncrWithTTL` pone el TTL solo si la clave no tiene: también repara un contador que quedó sin vencimiento. `ttl` y `window` deben ser positivos.
+- `SlidingWindowAdd` usa la hora del servidor (`TIME` dentro del script, permitido por Dragonfly 2.2.1 y Valkey 9.2), así que los relojes de los pods no influyen. Si cambia el reloj del servidor, la ventana se mueve con él. El miembro es aleatorio: dos eventos en el mismo instante cuentan como dos.
+- Cada evento ocupa un miembro del conjunto: la memoria crece con el límite que controles.
+
 ## Pub/Sub
 
 ```go

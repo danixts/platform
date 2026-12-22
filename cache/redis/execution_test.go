@@ -1,6 +1,7 @@
 package redis
 
 import (
+	"cmp"
 	"context"
 	"strings"
 	"sync/atomic"
@@ -9,6 +10,7 @@ import (
 )
 
 type faultCase struct {
+	name    string
 	command string
 	setup   func(ctx context.Context, c *Client, key string) error
 	run     func(ctx context.Context, c *Client, key string) error
@@ -32,7 +34,6 @@ func pick(executed bool, after, before string) string {
 }
 
 func TestNoDoubleExecution(t *testing.T) {
-	direct, ctx := newTestClient(t)
 	var published atomic.Int32
 
 	cases := []faultCase{
@@ -135,10 +136,16 @@ func TestNoDoubleExecution(t *testing.T) {
 		},
 	}
 
+	runFaultCases(t, cases)
+}
+
+func runFaultCases(t *testing.T, cases []faultCase) {
+	t.Helper()
+	direct, ctx := newTestClient(t)
 	faults := map[string]proxyAction{"reply lost": cutAfterExecution, "cut before forwarding": cutBeforeForward}
 	for _, tc := range cases {
 		for name, fault := range faults {
-			t.Run(tc.command+"/"+name, func(t *testing.T) {
+			t.Run(cmp.Or(tc.name, tc.command)+"/"+name, func(t *testing.T) {
 				server := startProxy(t, serverAddress(t), nil)
 				c, err := New(Config{URL: server.url()})
 				must(t, err)
