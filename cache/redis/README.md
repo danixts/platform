@@ -91,6 +91,19 @@ n, err = client.SlidingWindowAdd(ctx, key, time.Minute)  // eventos en el últim
 - `SlidingWindowAdd` usa la hora del servidor (`TIME` dentro del script, permitido por Dragonfly 2.2.1 y Valkey 9.2), así que los relojes de los pods no influyen. Si cambia el reloj del servidor, la ventana se mueve con él. El miembro es aleatorio: dos eventos en el mismo instante cuentan como dos.
 - Cada evento ocupa un miembro del conjunto: la memoria crece con el límite que controles.
 
+## Escrituras compuestas
+
+```go
+updated, err := client.SetIfExists(ctx, key, value, redis.KeepTTL)   // SET XX
+err = client.SetAndDelete(ctx, key, value, time.Hour, oldA, oldB)     // todo o nada
+err = client.SetMany(ctx, map[string]string{"a": "1", "b": "2"}, 0)
+err = client.HSetWithTTL(ctx, key, map[string]string{"f": "v"}, time.Hour)
+```
+
+- `SetIfExists`, `SetAndDelete` y `SetMany` interpretan `ttl` como `Set`: 0 sin vencimiento, `KeepTTL` conserva el actual.
+- Si `key` aparece también entre las claves a borrar, se conserva con el valor nuevo.
+- `HSetWithTTL` agrega o pisa campos sin borrar los demás y siempre renueva el TTL, que debe ser positivo. Un mapa vacío es un error.
+
 ## Pub/Sub
 
 ```go
