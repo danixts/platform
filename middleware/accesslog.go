@@ -3,9 +3,12 @@ package middleware
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+
+	"github.com/rs/zerolog"
 
 	"github.com/danixts/platform/logger"
 )
@@ -80,11 +83,20 @@ func AccessLog(opts ...AccessLogOption) fiber.Handler {
 			}
 		}
 		if err != nil {
-			logEvent = logEvent.Err(err)
+			logEvent = withError(logEvent, err, status)
 		}
 		logEvent.Msg("http")
 		return err
 	}
+}
+
+// withError logs only the type of client errors: binding and validation
+// messages quote the request body, which can carry personal data.
+func withError(event *zerolog.Event, err error, status int) *zerolog.Event {
+	if status < fiber.StatusInternalServerError {
+		return event.Str("error_type", fmt.Sprintf("%T", err))
+	}
+	return event.Err(err)
 }
 
 type httpStatuser interface{ HTTPStatus() int }
